@@ -20,6 +20,7 @@ func Encode(s Snapshot, now time.Time) ([]byte, error) {
 	body = appendString(body, s.Interface.Name)
 	body = binary.AppendUvarint(body, uint64(s.Interface.Index))
 	body = binary.AppendUvarint(body, s.Interface.Instance)
+	body = binary.AppendUvarint(body, uint64(s.Limited))
 	proofs := s.Prefixes
 	if !slices.IsSortedFunc(proofs, comparePrefix) {
 		proofs = slices.Clone(proofs)
@@ -76,6 +77,11 @@ func Decode(name string, body []byte, received time.Time) (Snapshot, error) {
 	}
 	s.Interface.Index = int(index)
 	s.Interface.Instance = d.number()
+	limited := d.number()
+	if limited&^uint64(limitMask) != 0 {
+		return Snapshot{}, FieldError{Field: "limited"}
+	}
+	s.Limited = Limit(limited)
 	for len(d.body) != 0 && !d.failed {
 		if len(s.Prefixes) == MaxEntries {
 			return Snapshot{}, ErrEntryLimit

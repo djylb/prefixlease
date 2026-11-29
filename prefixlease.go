@@ -90,6 +90,18 @@ type Prefix struct {
 	Source Source
 }
 
+// Limit names the limits a provider exceeded when it withdrew a set.
+type Limit uint8
+
+const (
+	// LimitCount reports more than MaxEntries proofs.
+	LimitCount Limit = 1 << iota
+	// LimitBytes reports an encoding over the transport's size budget.
+	LimitBytes
+
+	limitMask = LimitCount | LimitBytes
+)
+
 // Snapshot is a complete replacement for a named set of paths from one origin.
 // The name is supplied by the enclosing transport and is excluded from its encoding.
 type Snapshot struct {
@@ -101,6 +113,10 @@ type Snapshot struct {
 	Interface Interface
 	// Version is the sequence number of this replacement.
 	Version uint64
+	// Limited is non-zero only on an empty snapshot: the provider withdrew
+	// the set because it exceeded these limits. Receivers advance their
+	// version floor as for any withdrawal.
+	Limited Limit
 }
 
 // Earlier returns the earlier deadline, treating zero as infinity.
@@ -118,7 +134,7 @@ func (p Prefix) Usable(now time.Time) bool {
 
 // Equal compares snapshots including the lifetimes of each proof.
 func (s Snapshot) Equal(other Snapshot) bool {
-	return s.Name == other.Name && s.Interface == other.Interface && s.Version == other.Version &&
+	return s.Name == other.Name && s.Interface == other.Interface && s.Version == other.Version && s.Limited == other.Limited &&
 		slices.EqualFunc(s.Prefixes, other.Prefixes, equalPrefix)
 }
 
@@ -164,6 +180,9 @@ func (s Snapshot) Validate() error {
 	}
 	if s.Name == "" || s.Version == 0 || s.Interface.Name == "" || s.Interface.Index < 0 || len(s.Prefixes) != 0 && s.Interface.Index == 0 {
 		return FieldError{Field: "snapshot"}
+	}
+	if s.Limited&^limitMask != 0 || s.Limited != 0 && len(s.Prefixes) != 0 {
+		return FieldError{Field: "limited"}
 	}
 	seen := make(map[prefixKey]struct{}, len(s.Prefixes))
 	for _, p := range s.Prefixes {

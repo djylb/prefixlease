@@ -55,5 +55,11 @@
 // and renewed at version 7 can admit a still-valid signature from version 5
 // while waiting for delivery of version 7. If that proof is withdrawn and
 // returns at version 9, only versions from 9 onward can match its new
-// continuity range. The application also checks the signature's deadline.
+// continuity range. The application also checks the signature's deadline.//
+// A provider whose set no longer fits withdraws it rather than sending a
+// partial set: it publishes an empty snapshot with a new version and
+// Snapshot.Limited naming the exceeded limits. More than MaxEntries proofs
+// set LimitCount; a caller that measures the encoding against its transport
+// budget sets LimitBytes on the Observation. Receivers treat the snapshot as
+// a withdrawal, keep the version floor and can report the reason.
 package prefixlease

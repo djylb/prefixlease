@@ -25,6 +25,10 @@ type Observation struct {
 	Prefixes []Prefix
 	// Interface identifies the interface observed for the grant.
 	Interface Interface
+	// Limited withdraws the set because it exceeds these limits; set
+	// LimitBytes when the encoding exceeds the transport's budget. More
+	// than MaxEntries prefixes set LimitCount without an error.
+	Limited Limit
 }
 
 // Publication holds the current snapshot and its local continuity information.
@@ -112,6 +116,16 @@ func (p *Publisher) Observe(observed []Observation, now time.Time) ([]Snapshot, 
 			continue
 		}
 		seen[o.Name] = struct{}{}
+		if o.Limited&^limitMask != 0 {
+			problems = append(problems, FieldError{Field: fmt.Sprintf("observations[%d].limited", i)})
+			continue
+		}
+		if len(o.Prefixes) > MaxEntries {
+			o.Limited |= LimitCount
+		}
+		if o.Limited != 0 {
+			o.Prefixes = nil
+		}
 		o.Prefixes = observedProofs(o, i, now, &problems)
 		valid = append(valid, o)
 	}
@@ -126,7 +140,7 @@ func observedProofs(o Observation, index int, now time.Time, problems *Errors) [
 	if len(o.Prefixes) == 0 {
 		return nil
 	}
-	if o.Interface.Index == 0 || len(o.Prefixes) > MaxEntries {
+	if o.Interface.Index == 0 {
 		*problems = append(*problems, FieldError{Field: fmt.Sprintf("observations[%d].prefixes", index)})
 		return nil
 	}
@@ -171,7 +185,7 @@ func (p *Publisher) replace(observed []Observation, now time.Time) []Snapshot {
 
 func (p *Publisher) observe(o Observation, now time.Time) Publication {
 	prior := p.current[o.Name]
-	s := Snapshot{Name: o.Name, Interface: o.Interface}
+	s := Snapshot{Name: o.Name, Interface: o.Interface, Limited: o.Limited}
 	v := Publication{first: make(map[prefixKey]uint64)}
 	if prior.Snapshot.Interface == o.Interface {
 		v.Binding = prior.Binding
