@@ -124,9 +124,13 @@ func VerifyReturn(iface Interface, network netip.Prefix, virtual, local []netip.
 		return false
 	}
 	for _, vip := range virtual {
-		if vip.Zone() != "" || vip.Is4In6() || vip.BitLen() != target.BitLen() || network.Contains(vip) || check(ReturnPath{Interface: iface, Virtual: vip, Target: target}) != nil {
+		if !validReturnAddress(vip, target, network) || check(ReturnPath{Interface: iface, Virtual: vip, Target: target}) != nil {
 			return false
 		}
 	}
 	return true
+}
+
+func validReturnAddress(vip, target netip.Addr, network netip.Prefix) bool {
+	return vip.Zone() == "" && !vip.Is4In6() && vip.BitLen() == target.BitLen() && !network.Contains(vip)
 }

@@ -12,12 +12,18 @@ import (
 	"github.com/djylb/prefixlease"
 )
 
+const (
+	floorName      = "floor"
+	floorInterface = "eth2"
+)
+
 func TestPublisherWithdrawalAndIndexReuse(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(100, 0)
 	var p prefixlease.Publisher
 	var r prefixlease.Receiver[string]
-	grants := []prefixlease.Grant{{Name: "floor", Interface: "eth2"}}
-	obs := prefixlease.Observation{Name: "floor", Interface: prefixlease.Interface{Name: "eth2", Index: 9, Instance: 1}, Prefixes: []prefixlease.Prefix{{Network: netip.MustParsePrefix("fd00:1::/64"), Check: [32]byte{42}}}}
+	grants := []prefixlease.Grant{{Name: floorName, Interface: floorInterface}}
+	obs := prefixlease.Observation{Name: floorName, Interface: prefixlease.Interface{Name: floorInterface, Index: 9, Instance: 1}, Prefixes: []prefixlease.Prefix{{Network: netip.MustParsePrefix("fd00:1::/64"), Check: [32]byte{42}}}}
 	p.SetGrants(grants, now, nil)
 	first := observe(t, &p, obs, now)
 	accept := func(s prefixlease.Snapshot) {
@@ -54,26 +60,15 @@ func TestPublisherWithdrawalAndIndexReuse(t *testing.T) {
 }
 
 func TestCodecClockOffsetAndIndependentFamilies(t *testing.T) {
+	t.Parallel()
 	sender := time.Unix(100, 200_000_000)
 	relay := time.Unix(800, 400_000_000)
 	receiver := time.Unix(1500, 700_000_000)
 	v4 := prefixlease.Prefix{Network: netip.MustParsePrefix("192.0.2.0/24"), Source: prefixlease.SourceDHCP, Version: 1, ValidUntil: sender.Add(3*time.Second + 100*time.Millisecond), PreferredUntil: sender.Add(time.Second)}
 	v6 := prefixlease.Prefix{Network: netip.MustParsePrefix("fd00::/64"), Source: prefixlease.SourceRA, Version: 1}
-	s := prefixlease.Snapshot{Name: "floor", Version: 1, Interface: prefixlease.Interface{Name: "eth2", Index: 9, Instance: 20}, Prefixes: []prefixlease.Prefix{v4, v6}}
-	transfer := func(s prefixlease.Snapshot, from, to time.Time) prefixlease.Snapshot {
-		t.Helper()
-		body, err := prefixlease.Encode(s, from)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := prefixlease.Decode(s.Name, body, to)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return got
-	}
-	forward := transfer(s, sender, relay)
-	got := transfer(forward, relay.Add(1500*time.Millisecond), receiver)
+	s := prefixlease.Snapshot{Name: floorName, Version: 1, Interface: prefixlease.Interface{Name: floorInterface, Index: 9, Instance: 20}, Prefixes: []prefixlease.Prefix{v4, v6}}
+	forward := transfer(t, s, sender, relay)
+	got := transfer(t, forward, relay.Add(1500*time.Millisecond), receiver)
 	if len(got.Prefixes) != 2 || !got.Prefixes[0].ValidUntil.Equal(receiver.Add(time.Second)) || !got.Prefixes[0].PreferredUntil.Equal(receiver) {
 		t.Fatalf("relayed lifetimes: %+v", got.Prefixes)
 	}
@@ -81,7 +76,7 @@ func TestCodecClockOffsetAndIndependentFamilies(t *testing.T) {
 	if _, err := r.Accept(1, got, receiver); err != nil {
 		t.Fatal(err)
 	}
-	replay := transfer(s, sender, receiver.Add(time.Second/2))
+	replay := transfer(t, s, sender, receiver.Add(time.Second/2))
 	if _, err := r.Accept(1, replay, receiver.Add(time.Second/2)); err != nil {
 		t.Fatal(err)
 	}
@@ -90,9 +85,23 @@ func TestCodecClockOffsetAndIndependentFamilies(t *testing.T) {
 	}
 }
 
+func transfer(t *testing.T, s prefixlease.Snapshot, from, to time.Time) prefixlease.Snapshot {
+	t.Helper()
+	body, err := prefixlease.Encode(s, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := prefixlease.Decode(s.Name, body, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
 func TestCodecRejectsInvalidProofs(t *testing.T) {
+	t.Parallel()
 	at := time.Unix(100, 0)
-	s := prefixlease.Snapshot{Name: "floor", Version: 1, Interface: prefixlease.Interface{Name: "eth2", Index: 9}, Prefixes: []prefixlease.Prefix{{Network: netip.MustParsePrefix("192.0.2.0/24"), Version: 1}}}
+	s := prefixlease.Snapshot{Name: floorName, Version: 1, Interface: prefixlease.Interface{Name: floorInterface, Index: 9}, Prefixes: []prefixlease.Prefix{{Network: netip.MustParsePrefix("192.0.2.0/24"), Version: 1}}}
 	body, err := prefixlease.Encode(s, at)
 	if err != nil {
 		t.Fatal(err)
@@ -112,9 +121,10 @@ func TestCodecRejectsInvalidProofs(t *testing.T) {
 }
 
 func TestReturnEvidence(t *testing.T) {
+	t.Parallel()
 	at := time.Unix(100, 0)
 	lan := netip.MustParsePrefix("192.0.2.0/24")
-	iface := prefixlease.Interface{Name: "eth2", Index: 9, Instance: 1}
+	iface := prefixlease.Interface{Name: floorInterface, Index: 9, Instance: 1}
 	a := prefixlease.Assignment{Network: lan, Source: prefixlease.SourceDHCP, Valid: prefixlease.Lifetime{Known: true, Until: at.Add(time.Minute)}, Preferred: prefixlease.Lifetime{Known: true, Until: at.Add(time.Second * 20)}}
 	redirect := prefixlease.Route{Prefix: netip.MustParsePrefix("192.0.2.128/25"), Index: 10, OnLink: true}
 	if _, ok := a.Candidate(iface, []prefixlease.Route{redirect}, at); ok {
@@ -140,6 +150,7 @@ func TestReturnEvidence(t *testing.T) {
 }
 
 func TestWitnessesCannotRestoreCachedAuthorization(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(100, 0)
 	v4 := prefixlease.Witness{Address: netip.MustParsePrefix("192.0.2.10/24"), Peer: netip.MustParseAddr("192.0.2.1"), Index: 9, Binding: 3,
 		Receipt: prefixlease.Receipt{Check: [32]byte{1}, Member: 2, ValidUntil: now.Add(time.Minute), BindingUntil: now.Add(5 * time.Second)}}
@@ -177,8 +188,9 @@ func observe(t *testing.T, p *prefixlease.Publisher, o prefixlease.Observation, 
 }
 
 func TestPublisherRestartAndObservationErrors(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(100, 0)
-	grant := prefixlease.Grant{Name: "floor", Interface: "eth2"}
+	grant := prefixlease.Grant{Name: floorName, Interface: floorInterface}
 	iface := prefixlease.Interface{Name: grant.Interface, Index: 3}
 	proof := prefixlease.Prefix{Network: netip.MustParsePrefix("192.0.2.0/24")}
 	o := prefixlease.Observation{Name: grant.Name, Interface: iface, Prefixes: []prefixlease.Prefix{proof}}
@@ -199,12 +211,20 @@ func TestPublisherRestartAndObservationErrors(t *testing.T) {
 	if restored.Version != withdrawn.Version+1 || restored.Prefixes[0].Version != restored.Version {
 		t.Fatalf("unexpected restart version: %+v", restored)
 	}
+	checkObservationErrors(t, &restarted, o, now)
+	if got, err := r.Accept("same-origin", prefixlease.Snapshot{}, now); got != prefixlease.Invalid || !errors.Is(err, prefixlease.ErrInvalid) {
+		t.Fatalf("invalid snapshot: %v, %v", got, err)
+	}
+}
+
+func checkObservationErrors(t *testing.T, p *prefixlease.Publisher, o prefixlease.Observation, now time.Time) {
+	t.Helper()
 	o.Prefixes = []prefixlease.Prefix{
 		{Network: netip.MustParsePrefix("192.0.2.1/24")},
 		{Network: netip.MustParsePrefix("fd00::/64")},
 		{Network: netip.MustParsePrefix("fd00::/64")},
 	}
-	updates, err := restarted.Observe([]prefixlease.Observation{{Name: "unauthorized", Interface: iface}, o}, now)
+	updates, err := p.Observe([]prefixlease.Observation{{Name: "unauthorized", Interface: o.Interface}, o}, now)
 	var invalid prefixlease.Errors
 	var field prefixlease.FieldError
 	if !errors.As(err, &invalid) || len(invalid) != 3 || !errors.As(err, &field) || !errors.Is(err, prefixlease.ErrInvalid) {
@@ -213,14 +233,12 @@ func TestPublisherRestartAndObservationErrors(t *testing.T) {
 	if len(updates) != 1 || len(updates[0].Prefixes) != 1 || updates[0].Prefixes[0].Network != o.Prefixes[1].Network {
 		t.Fatalf("Observe updates: %+v", updates)
 	}
-	if got, err := r.Accept("same-origin", prefixlease.Snapshot{}, now); got != prefixlease.Invalid || !errors.Is(err, prefixlease.ErrInvalid) {
-		t.Fatalf("invalid snapshot: %v, %v", got, err)
-	}
 }
 
 func TestCodecCanonicalOrderAndFullMemberRange(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(100, 0)
-	s := prefixlease.Snapshot{Name: "floor", Version: 1, Interface: prefixlease.Interface{Name: "eth2", Index: 1}}
+	s := prefixlease.Snapshot{Name: floorName, Version: 1, Interface: prefixlease.Interface{Name: floorInterface, Index: 1}}
 	encode := func() []byte {
 		t.Helper()
 		body, err := prefixlease.Encode(s, now)
@@ -249,16 +267,22 @@ func TestCodecCanonicalOrderAndFullMemberRange(t *testing.T) {
 	if _, err := prefixlease.Decode(s.Name, outOfOrder, now); !errors.Is(err, prefixlease.ErrInvalid) {
 		t.Fatalf("out-of-order proofs: %v", err)
 	}
+	checkInvalidNetworks(t, s.Name, header, firstBody[1+len(first.Network.String()):], now)
+}
+
+func checkInvalidNetworks(t *testing.T, name string, header, proofTail []byte, now time.Time) {
+	t.Helper()
 	for _, text := range []string{"", "192.0.2.1/24", "FD00::/64", "fd00:0::/64", "::ffff:192.0.2.0/120", "fe80::%eth2/64"} {
 		wire := append(binary.AppendUvarint(bytes.Clone(header), uint64(len(text))), text...)
-		wire = append(wire, firstBody[1+len(first.Network.String()):]...)
-		if _, err := prefixlease.Decode(s.Name, wire, now); !errors.Is(err, prefixlease.ErrInvalid) {
+		wire = append(wire, proofTail...)
+		if _, err := prefixlease.Decode(name, wire, now); !errors.Is(err, prefixlease.ErrInvalid) {
 			t.Errorf("network %q: %v", text, err)
 		}
 	}
 }
 
 func TestReturnEvidenceAddressForms(t *testing.T) {
+	t.Parallel()
 	v4 := netip.MustParsePrefix("192.0.2.0/24")
 	v6 := netip.MustParsePrefix("fe80::/64")
 	mapped := netip.MustParsePrefix("::ffff:192.0.2.0/120")
@@ -271,7 +295,7 @@ func TestReturnEvidenceAddressForms(t *testing.T) {
 	if got := prefixlease.RouteSample(mapped, nil); got.IsValid() {
 		t.Fatalf("mapped network selected: %s", got)
 	}
-	iface := prefixlease.Interface{Name: "eth2", Index: 1}
+	iface := prefixlease.Interface{Name: floorInterface, Index: 1}
 	for _, vip := range []netip.Addr{netip.MustParseAddr("fd00::1%eth2"), netip.MustParseAddr("::ffff:192.0.2.1")} {
 		if prefixlease.VerifyReturn(iface, v6, []netip.Addr{vip}, nil, func(prefixlease.ReturnPath) error {
 			t.Fatal("queried a route for an invalid VIP")
@@ -283,6 +307,7 @@ func TestReturnEvidenceAddressForms(t *testing.T) {
 }
 
 func TestWitnessesRejectMappedPaths(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(100, 0)
 	var witnesses prefixlease.Witnesses[string]
 	v4 := prefixlease.Witness{

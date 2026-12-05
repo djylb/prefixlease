@@ -9,11 +9,13 @@ import (
 )
 
 func Example() {
+	const name = "floor"
 	now := time.Unix(100, 0)
 	var p prefixlease.Publisher
-	p.SetGrants([]prefixlease.Grant{{Name: "floor", Interface: "eth2"}}, now, nil)
+	iface := prefixlease.Interface{Name: "eth2", Index: 9, Instance: 1}
+	p.SetGrants([]prefixlease.Grant{{Name: name, Interface: iface.Name}}, now, nil)
 	observed := prefixlease.Observation{
-		Name: "floor", Interface: prefixlease.Interface{Name: "eth2", Index: 9, Instance: 1},
+		Name: name, Interface: iface,
 		Prefixes: []prefixlease.Prefix{{Network: netip.MustParsePrefix("fd00:17::/64"), ValidUntil: now.Add(10 * time.Second), PreferredUntil: now.Add(5 * time.Second)}},
 	}
 	updates, err := p.Observe([]prefixlease.Observation{observed}, now)
@@ -25,7 +27,7 @@ func Example() {
 		panic(err)
 	}
 	received := time.Unix(300, 0)
-	snapshot, err := prefixlease.Decode("floor", body, received)
+	snapshot, err := prefixlease.Decode(name, body, received)
 	if err != nil {
 		panic(err)
 	}

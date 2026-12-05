@@ -18,7 +18,8 @@ func Encode(s Snapshot, now time.Time) ([]byte, error) {
 	}
 	body := binary.AppendUvarint(nil, s.Version)
 	body = appendString(body, s.Interface.Name)
-	body = binary.AppendUvarint(body, uint64(s.Interface.Index))
+	// Validate has already rejected negative indices.
+	body = binary.AppendUvarint(body, uint64(s.Interface.Index&math.MaxInt))
 	body = binary.AppendUvarint(body, s.Interface.Instance)
 	body = binary.AppendUvarint(body, uint64(s.Limited))
 	proofs := s.Prefixes
@@ -42,13 +43,15 @@ func Encode(s Snapshot, now time.Time) ([]byte, error) {
 	return body, nil
 }
 
-var sourceNames = [...]string{SourceUnknown: "", SourceManual: "manual", SourceRA: "ra", SourceDHCP: "dhcp"}
+func sourceNames() [SourceDHCP + 1]string {
+	return [...]string{SourceUnknown: "", SourceManual: "manual", SourceRA: "ra", SourceDHCP: "dhcp"}
+}
 
 // String returns the source's wire spelling. SourceUnknown has an empty
 // spelling. Unrecognized values are formatted as Source(n).
 func (s Source) String() string {
-	if int(s) < len(sourceNames) {
-		return sourceNames[s]
+	if s <= SourceDHCP {
+		return sourceNames()[s]
 	}
 	return "Source(" + strconv.Itoa(int(s)) + ")"
 }
@@ -69,42 +72,18 @@ func remaining(until, now time.Time) uint64 {
 // relay should encode the decoded snapshot again at the next transmission.
 func Decode(name string, body []byte, received time.Time) (Snapshot, error) {
 	d := decoder{body: body}
-	s := Snapshot{Name: name, Version: d.number()}
-	s.Interface.Name = d.string()
-	index := d.number()
-	if index > math.MaxInt {
-		return Snapshot{}, FieldError{Field: "interface index"}
+	s, err := d.header(name)
+	if err != nil {
+		return Snapshot{}, err
 	}
-	s.Interface.Index = int(index)
-	s.Interface.Instance = d.number()
-	limited := d.number()
-	if limited&^uint64(limitMask) != 0 {
-		return Snapshot{}, FieldError{Field: "limited"}
-	}
-	s.Limited = Limit(limited)
 	for len(d.body) != 0 && !d.failed {
 		if len(s.Prefixes) == MaxEntries {
 			return Snapshot{}, EntryLimitError{Version: s.Version}
 		}
-		text := d.string()
-		network, err := netip.ParsePrefix(text)
-		if err != nil || !canonicalNetwork(network) || network.String() != text {
-			return Snapshot{}, FieldError{Field: "network"}
+		p, err := d.proof(received)
+		if err != nil {
+			return Snapshot{}, err
 		}
-		p := Prefix{Network: network}
-		copy(p.Check[:], d.take(uint64(len(p.Check))))
-		source := slices.Index(sourceNames[:], d.string())
-		if source < 0 {
-			return Snapshot{}, FieldError{Field: "source"}
-		}
-		p.Source = Source(source)
-		p.Member = d.number()
-		p.Version = d.number()
-		p.PreferredUntil = d.deadline(received)
-		if len(d.body) == 0 || d.body[0] == 1 {
-			return Snapshot{}, FieldError{Field: "valid lifetime"}
-		}
-		p.ValidUntil = d.deadline(received)
 		if n := len(s.Prefixes); n > 0 && comparePrefix(s.Prefixes[n-1], p) >= 0 {
 			return Snapshot{}, FieldError{Field: "proof order"}
 		}
@@ -124,9 +103,52 @@ type decoder struct {
 	failed bool
 }
 
+func (d *decoder) header(name string) (Snapshot, error) {
+	s := Snapshot{Name: name, Version: d.number()}
+	s.Interface.Name = d.string()
+	index := d.number()
+	if index > math.MaxInt {
+		return Snapshot{}, FieldError{Field: "interface index"}
+	}
+	s.Interface.Index = int(index)
+	s.Interface.Instance = d.number()
+	limited := d.number()
+	flags := limited & uint64(limitMask)
+	if flags != limited {
+		return Snapshot{}, FieldError{Field: "limited"}
+	}
+	s.Limited = Limit(flags)
+	return s, nil
+}
+
+func (d *decoder) proof(received time.Time) (Prefix, error) {
+	text := d.string()
+	network, err := netip.ParsePrefix(text)
+	if err != nil || !canonicalNetwork(network) || network.String() != text {
+		return Prefix{}, FieldError{Field: "network"}
+	}
+	p := Prefix{Network: network}
+	copy(p.Check[:], d.take(uint64(len(p.Check))))
+	names := sourceNames()
+	source := slices.Index(names[:], d.string())
+	if source < 0 || source > int(SourceDHCP) {
+		return Prefix{}, FieldError{Field: "source"}
+	}
+	p.Source = Source(source)
+	p.Member = d.number()
+	p.Version = d.number()
+	p.PreferredUntil = d.deadline(received)
+	if len(d.body) == 0 || d.body[0] == 1 {
+		return Prefix{}, FieldError{Field: "valid lifetime"}
+	}
+	p.ValidUntil = d.deadline(received)
+	return p, nil
+}
+
 func (d *decoder) number() uint64 {
+	const bitsPerVarintByte = 7
 	v, n := binary.Uvarint(d.body)
-	if n <= 0 || n != max(1, (bits.Len64(v)+6)/7) {
+	if n <= 0 || n != max(1, (bits.Len64(v)+bitsPerVarintByte-1)/bitsPerVarintByte) {
 		d.failed = true
 		return 0
 	}

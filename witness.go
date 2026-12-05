@@ -21,9 +21,13 @@ type Witness struct {
 }
 
 func (w Witness) usable(now time.Time) bool {
-	return w.Address.IsValid() && !w.Address.Addr().Is4In6() && !w.Peer.Is4In6() && w.Peer.BitLen() == w.Address.Addr().BitLen() && w.Index > 0 && w.Binding > 0 &&
+	return w.validPath() &&
 		w.Receipt.Member > 0 && w.Receipt.Check != ([32]byte{}) && w.Receipt.ValidUntil.After(now) &&
 		(w.Receipt.BindingUntil.IsZero() || w.Receipt.BindingUntil.After(now))
+}
+
+func (w Witness) validPath() bool {
+	return w.Address.IsValid() && !w.Address.Addr().Is4In6() && !w.Peer.Is4In6() && w.Peer.BitLen() == w.Address.Addr().BitLen() && w.Index > 0 && w.Binding > 0
 }
 
 func (w Witness) sameBinding(other Witness) bool {

@@ -19,7 +19,7 @@ type FieldError struct {
 }
 
 // Error describes the invalid field.
-func (e FieldError) Error() string { return fmt.Sprintf("prefixlease: invalid %s", e.Field) }
+func (e FieldError) Error() string { return "prefixlease: invalid " + e.Field }
 
 // Unwrap returns ErrInvalid.
 func (e FieldError) Unwrap() error { return ErrInvalid }
@@ -194,12 +194,20 @@ func (s Snapshot) Validate() error {
 	if len(s.Prefixes) > MaxEntries {
 		return EntryLimitError{Version: s.Version}
 	}
-	if s.Name == "" || s.Version == 0 || s.Interface.Name == "" || s.Interface.Index < 0 || len(s.Prefixes) != 0 && s.Interface.Index == 0 {
+	if s.Name == "" || s.Version == 0 || !s.validInterface() {
 		return FieldError{Field: "snapshot"}
 	}
 	if s.Limited&^limitMask != 0 || s.Limited != 0 && len(s.Prefixes) != 0 {
 		return FieldError{Field: "limited"}
 	}
+	return s.validateProofs()
+}
+
+func (s Snapshot) validInterface() bool {
+	return s.Interface.Name != "" && s.Interface.Index >= 0 && (s.Interface.Index != 0 || len(s.Prefixes) == 0)
+}
+
+func (s Snapshot) validateProofs() error {
 	seen := make(map[prefixKey]struct{}, len(s.Prefixes))
 	for _, p := range s.Prefixes {
 		if _, exists := seen[p.key()]; exists || p.Version == 0 || p.Version > s.Version || !validPrefix(p) {

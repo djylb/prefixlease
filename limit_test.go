@@ -10,14 +10,20 @@ import (
 	"github.com/djylb/prefixlease"
 )
 
+const (
+	lanName      = "lan"
+	lanInterface = "eth0"
+)
+
 func TestLimitedWithdrawal(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(100, 0)
 	var p prefixlease.Publisher
 	var r prefixlease.Receiver[string]
-	p.SetGrants([]prefixlease.Grant{{Name: "lan", Interface: "eth0"}}, now, nil)
-	iface := prefixlease.Interface{Name: "eth0", Index: 3, Instance: 1}
+	p.SetGrants([]prefixlease.Grant{{Name: lanName, Interface: lanInterface}}, now, nil)
+	iface := prefixlease.Interface{Name: lanInterface, Index: 3, Instance: 1}
 	one := []prefixlease.Prefix{{Network: netip.MustParsePrefix("fd00:9::/64"), Check: [32]byte{1}}}
-	first := observe(t, &p, prefixlease.Observation{Name: "lan", Interface: iface, Prefixes: one}, now)
+	first := observe(t, &p, prefixlease.Observation{Name: lanName, Interface: iface, Prefixes: one}, now)
 	if _, err := r.Accept("o", first, now); err != nil {
 		t.Fatal(err)
 	}
@@ -27,23 +33,32 @@ func TestLimitedWithdrawal(t *testing.T) {
 	for i := range many {
 		many[i] = prefixlease.Prefix{Network: netip.MustParsePrefix(fmt.Sprintf("fd00:%x::/64", i+16)), Check: [32]byte{2}}
 	}
-	ups, err := p.Observe([]prefixlease.Observation{{Name: "lan", Interface: iface, Prefixes: many}}, now)
-	if err != nil || len(ups) != 1 {
-		t.Fatalf("count limit: %v, %d updates", err, len(ups))
-	}
-	limited := ups[0]
+	limited := observe(t, &p, prefixlease.Observation{Name: lanName, Interface: iface, Prefixes: many}, now)
 	if limited.Limited != prefixlease.LimitCount || len(limited.Prefixes) != 0 || limited.Version <= first.Version {
 		t.Fatalf("count-limited snapshot: %+v", limited)
 	}
 
 	// The reason survives the codec and the receiver.
-	body, err := prefixlease.Encode(limited, now)
-	if err != nil {
-		t.Fatal(err)
+	checkLimitedWithdrawal(t, &r, first, limited, now)
+
+	// The caller reports a byte limit; both kinds may be set.
+	both := observe(t, &p, prefixlease.Observation{Name: lanName, Interface: iface, Prefixes: many, Limited: prefixlease.LimitBytes}, now)
+	if both.Limited != prefixlease.LimitCount|prefixlease.LimitBytes {
+		t.Fatalf("both limits: %+v", both)
 	}
-	got, err := prefixlease.Decode("lan", body, now)
-	if err != nil || !got.Equal(limited) {
-		t.Fatalf("decode: %+v, %v", got, err)
+
+	// Back within limits: a new version without a reason.
+	back := observe(t, &p, prefixlease.Observation{Name: lanName, Interface: iface, Prefixes: one}, now)
+	if back.Limited != 0 || len(back.Prefixes) != 1 || back.Version <= both.Version {
+		t.Fatalf("recovered snapshot: %+v", back)
+	}
+}
+
+func checkLimitedWithdrawal(t *testing.T, r *prefixlease.Receiver[string], first, limited prefixlease.Snapshot, now time.Time) {
+	t.Helper()
+	got := transfer(t, limited, now, now)
+	if got.Name != lanName || !got.Equal(limited) {
+		t.Fatalf("decoded snapshot: %+v", got)
 	}
 	if _, err := r.Accept("o", got, now); err != nil {
 		t.Fatal(err)
@@ -54,22 +69,11 @@ func TestLimitedWithdrawal(t *testing.T) {
 	if a, err := r.Accept("o", first, now); err != nil || a != prefixlease.Stale {
 		t.Fatalf("older snapshot replayed after a limited withdrawal: %v, %v", a, err)
 	}
-
-	// The caller reports a byte limit; both kinds may be set.
-	ups, err = p.Observe([]prefixlease.Observation{{Name: "lan", Interface: iface, Prefixes: many, Limited: prefixlease.LimitBytes}}, now)
-	if err != nil || len(ups) != 1 || ups[0].Limited != prefixlease.LimitCount|prefixlease.LimitBytes {
-		t.Fatalf("both limits: %+v, %v", ups, err)
-	}
-
-	// Back within limits: a new version without a reason.
-	back := observe(t, &p, prefixlease.Observation{Name: "lan", Interface: iface, Prefixes: one}, now)
-	if back.Limited != 0 || len(back.Prefixes) != 1 || back.Version <= ups[0].Version {
-		t.Fatalf("recovered snapshot: %+v", back)
-	}
 }
 
 func TestLimitedValidation(t *testing.T) {
-	base := prefixlease.Snapshot{Name: "lan", Version: 2, Interface: prefixlease.Interface{Name: "eth0", Index: 1}}
+	t.Parallel()
+	base := prefixlease.Snapshot{Name: lanName, Version: 2, Interface: prefixlease.Interface{Name: lanInterface, Index: 1}}
 	bad := base
 	bad.Limited = 1 << 6
 	if bad.Validate() == nil {
@@ -86,21 +90,22 @@ func TestLimitedValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Corrupt the limit field: version, name, index, instance, limited.
-	i := 1 + 1 + len("eth0") + 1 + 1
+	i := 1 + 1 + len(lanInterface) + 1 + 1
 	body[i] = 1 << 6
-	if _, err := prefixlease.Decode("lan", body, time.Unix(0, 0)); err == nil {
+	if _, err := prefixlease.Decode(lanName, body, time.Unix(0, 0)); err == nil {
 		t.Fatal("decoder accepted an unknown limit bit")
 	}
 	var p prefixlease.Publisher
-	p.SetGrants([]prefixlease.Grant{{Name: "lan", Interface: "eth0"}}, time.Unix(0, 0), nil)
-	if _, err := p.Observe([]prefixlease.Observation{{Name: "lan", Interface: base.Interface, Limited: 1 << 6}}, time.Unix(0, 0)); err == nil {
+	p.SetGrants([]prefixlease.Grant{{Name: lanName, Interface: lanInterface}}, time.Unix(0, 0), nil)
+	if _, err := p.Observe([]prefixlease.Observation{{Name: lanName, Interface: base.Interface, Limited: 1 << 6}}, time.Unix(0, 0)); err == nil {
 		t.Fatal("publisher accepted an unknown limit bit")
 	}
 }
 
 func TestEntryLimitReportsVersion(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(100, 0)
-	s := prefixlease.Snapshot{Name: "lan", Version: 7, Interface: prefixlease.Interface{Name: "eth0", Index: 1}}
+	s := prefixlease.Snapshot{Name: lanName, Version: 7, Interface: prefixlease.Interface{Name: lanInterface, Index: 1}}
 	for i := range prefixlease.MaxEntries + 1 {
 		s.Prefixes = append(s.Prefixes, prefixlease.Prefix{Network: netip.MustParsePrefix(fmt.Sprintf("fd00:%x::/64", i)), Version: 1})
 	}
@@ -125,7 +130,7 @@ func TestEntryLimitReportsVersion(t *testing.T) {
 	}
 	body = append(body, tail[len(head):]...)
 	limit = prefixlease.EntryLimitError{}
-	if _, err := prefixlease.Decode("lan", body, now); !errors.As(err, &limit) || limit.Version != 7 || !errors.Is(err, prefixlease.ErrEntryLimit) {
+	if _, err := prefixlease.Decode(lanName, body, now); !errors.As(err, &limit) || limit.Version != 7 || !errors.Is(err, prefixlease.ErrEntryLimit) {
 		t.Fatalf("decode: %v", err)
 	}
 }

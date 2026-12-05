@@ -110,8 +110,7 @@ func (p *Publisher) Observe(observed []Observation, now time.Time) ([]Snapshot, 
 	seen := make(map[string]struct{}, len(observed))
 	var problems Errors
 	for i, o := range observed {
-		iface, granted := p.grants[o.Name]
-		if _, duplicate := seen[o.Name]; o.Name == "" || !granted || iface == "" || iface != o.Interface.Name || o.Interface.Index < 0 || duplicate {
+		if _, duplicate := seen[o.Name]; duplicate || !o.matchesGrant(p.grants[o.Name]) {
 			problems = append(problems, FieldError{Field: fmt.Sprintf("observations[%d]", i)})
 			continue
 		}
@@ -134,6 +133,10 @@ func (p *Publisher) Observe(observed []Observation, now time.Time) ([]Snapshot, 
 		return updates, problems
 	}
 	return updates, nil
+}
+
+func (o Observation) matchesGrant(iface string) bool {
+	return o.Name != "" && iface != "" && iface == o.Interface.Name && o.Interface.Index >= 0
 }
 
 func observedProofs(o Observation, index int, now time.Time, problems *Errors) []Prefix {
@@ -197,15 +200,14 @@ func (p *Publisher) observe(o Observation, now time.Time) Publication {
 		}
 	}
 	for _, proof := range o.Prefixes {
+		key := proof.key()
 		proof.Version = p.version + 1
 		first := proof.Version
-		if prev, ok := old[proof.key()]; ok && prev.Usable(now) && sameProof(prev, proof) {
-			first = prior.first[proof.key()]
-			if Earlier(prev.ValidUntil, proof.ValidUntil).Equal(proof.ValidUntil) && Earlier(prev.PreferredUntil, proof.PreferredUntil).Equal(proof.PreferredUntil) {
-				proof.Version = prev.Version
-			}
+		if prev, ok := old[key]; ok && prev.Usable(now) && sameProof(prev, proof) {
+			first = prior.first[key]
+			proof.Version = retainedProofVersion(prev, proof)
 		}
-		v.first[proof.key()] = first
+		v.first[key] = first
 		s.Prefixes = append(s.Prefixes, proof)
 	}
 	slices.SortFunc(s.Prefixes, comparePrefix)
@@ -218,6 +220,13 @@ func (p *Publisher) observe(o Observation, now time.Time) Publication {
 	}
 	v.Snapshot = s
 	return v
+}
+
+func retainedProofVersion(prev, proof Prefix) uint64 {
+	if Earlier(prev.ValidUntil, proof.ValidUntil).Equal(proof.ValidUntil) && Earlier(prev.PreferredUntil, proof.PreferredUntil).Equal(proof.PreferredUntil) {
+		return prev.Version
+	}
+	return proof.Version
 }
 
 func (p *Publisher) advance() uint64 {

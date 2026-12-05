@@ -40,6 +40,22 @@ func (r *Receiver[Origin]) Accept(origin Origin, s Snapshot, received time.Time)
 	if s.Version < old.Version || s.Version == old.Version && s.Interface != old.Interface {
 		return Stale, nil
 	}
+	next := s.receivedFrom(old, received)
+	if old.Equal(next) {
+		return Unchanged, nil
+	}
+	if byName == nil {
+		if r.origins == nil {
+			r.origins = make(map[Origin]map[string]Snapshot)
+		}
+		byName = make(map[string]Snapshot)
+		r.origins[origin] = byName
+	}
+	byName[s.Name] = next
+	return Changed, nil
+}
+
+func (s Snapshot) receivedFrom(old Snapshot, received time.Time) Snapshot {
 	prior := make(map[prefixKey]Prefix, len(old.Prefixes))
 	for _, p := range old.Prefixes {
 		prior[p.key()] = p
@@ -60,18 +76,7 @@ func (r *Receiver[Origin]) Accept(origin Origin, s Snapshot, received time.Time)
 		}
 	}
 	slices.SortFunc(next.Prefixes, comparePrefix)
-	if old.Equal(next) {
-		return Unchanged, nil
-	}
-	if byName == nil {
-		if r.origins == nil {
-			r.origins = make(map[Origin]map[string]Snapshot)
-		}
-		byName = make(map[string]Snapshot)
-		r.origins[origin] = byName
-	}
-	byName[s.Name] = next
-	return Changed, nil
+	return next
 }
 
 // Current returns a copy of a snapshot, including its floor after withdrawal.
