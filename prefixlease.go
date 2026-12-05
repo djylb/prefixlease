@@ -42,8 +42,24 @@ func (e Errors) Unwrap() []error {
 // MaxEntries is the limit on the number of proofs in one encoded snapshot.
 const MaxEntries = 512
 
-// ErrEntryLimit identifies a snapshot with too many proofs.
+// ErrEntryLimit identifies a snapshot with too many proofs. The concrete error
+// is an [EntryLimitError] carrying the snapshot version.
 var ErrEntryLimit = fmt.Errorf("prefixlease: too many proofs: %w", ErrInvalid)
+
+// EntryLimitError reports a snapshot over [MaxEntries] together with its
+// version, so a receiver can name the dropped version without the proofs.
+type EntryLimitError struct {
+	// Version is the version header of the refused snapshot.
+	Version uint64
+}
+
+// Error describes the limit and the refused version.
+func (e EntryLimitError) Error() string {
+	return fmt.Sprintf("%v (version %d)", ErrEntryLimit, e.Version)
+}
+
+// Unwrap returns [ErrEntryLimit].
+func (e EntryLimitError) Unwrap() error { return ErrEntryLimit }
 
 // Interface identifies an observed instance. The observer must change Instance
 // when an interface is replaced, even when the kernel reuses its name and index.
@@ -176,7 +192,7 @@ func validPrefix(p Prefix) bool {
 // using the caller's clock.
 func (s Snapshot) Validate() error {
 	if len(s.Prefixes) > MaxEntries {
-		return ErrEntryLimit
+		return EntryLimitError{Version: s.Version}
 	}
 	if s.Name == "" || s.Version == 0 || s.Interface.Name == "" || s.Interface.Index < 0 || len(s.Prefixes) != 0 && s.Interface.Index == 0 {
 		return FieldError{Field: "snapshot"}

@@ -84,7 +84,7 @@ func Decode(name string, body []byte, received time.Time) (Snapshot, error) {
 	s.Limited = Limit(limited)
 	for len(d.body) != 0 && !d.failed {
 		if len(s.Prefixes) == MaxEntries {
-			return Snapshot{}, ErrEntryLimit
+			return Snapshot{}, EntryLimitError{Version: s.Version}
 		}
 		text := d.string()
 		network, err := netip.ParsePrefix(text)

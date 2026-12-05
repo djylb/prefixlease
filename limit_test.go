@@ -1,6 +1,7 @@
 package prefixlease_test
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"testing"
@@ -94,5 +95,37 @@ func TestLimitedValidation(t *testing.T) {
 	p.SetGrants([]prefixlease.Grant{{Name: "lan", Interface: "eth0"}}, time.Unix(0, 0), nil)
 	if _, err := p.Observe([]prefixlease.Observation{{Name: "lan", Interface: base.Interface, Limited: 1 << 6}}, time.Unix(0, 0)); err == nil {
 		t.Fatal("publisher accepted an unknown limit bit")
+	}
+}
+
+func TestEntryLimitReportsVersion(t *testing.T) {
+	now := time.Unix(100, 0)
+	s := prefixlease.Snapshot{Name: "lan", Version: 7, Interface: prefixlease.Interface{Name: "eth0", Index: 1}}
+	for i := range prefixlease.MaxEntries + 1 {
+		s.Prefixes = append(s.Prefixes, prefixlease.Prefix{Network: netip.MustParsePrefix(fmt.Sprintf("fd00:%x::/64", i)), Version: 1})
+	}
+	var limit prefixlease.EntryLimitError
+	if err := s.Validate(); !errors.As(err, &limit) || limit.Version != 7 || !errors.Is(err, prefixlease.ErrInvalid) {
+		t.Fatalf("validate: %v", err)
+	}
+	// Splice one more encoded proof onto a full body.
+	last := s.Prefixes[prefixlease.MaxEntries]
+	full := s
+	full.Prefixes = s.Prefixes[:prefixlease.MaxEntries]
+	body, err := prefixlease.Encode(full, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty, one := s, s
+	empty.Prefixes, one.Prefixes = nil, []prefixlease.Prefix{last}
+	head, _ := prefixlease.Encode(empty, now)
+	tail, err := prefixlease.Encode(one, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = append(body, tail[len(head):]...)
+	limit = prefixlease.EntryLimitError{}
+	if _, err := prefixlease.Decode("lan", body, now); !errors.As(err, &limit) || limit.Version != 7 || !errors.Is(err, prefixlease.ErrEntryLimit) {
+		t.Fatalf("decode: %v", err)
 	}
 }
