@@ -34,6 +34,9 @@
 // lifetime encodes one plus the remaining whole seconds, rounded down. Encode
 // omits proofs with less than one whole second of validity.
 //
+// Package prefixleasetest holds the canonical body vectors; products that
+// carry bodies in their own envelopes cite those instead of copying them.
+//
 // The transport supplies the name and authenticated origin. Numbers use
 // minimal unsigned LEB128 and strings are prefixed by their byte length.
 // A snapshot carries its version, interface name, index and instance,

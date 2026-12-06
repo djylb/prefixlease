@@ -1,0 +1,117 @@
+{
+  "doc": "prefixlease bodies. body = version, interface name (length-prefixed), index, instance, limited, then proofs; every number a minimal uvarint. Decode each body under set at received: a vector with snapshot decodes to it and encodes back to body; one with field is rejected with that invalid field.",
+  "received": 1731542400,
+  "vectors": [
+    {
+      "name": "proofs",
+      "doc": "a set of one proof with finite lifetimes",
+      "set": "home",
+      "body": "09046c616e300301000c666431323a61623a3a2f3536202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f02726100081f3d",
+      "snapshot": {
+        "version": 9,
+        "interface": {
+          "name": "lan0",
+          "index": 3,
+          "instance": 1
+        },
+        "limited": 0,
+        "prefixes": [
+          {
+            "network": "fd12:ab::/56",
+            "check": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+            "source": "ra",
+            "member": 0,
+            "version": 8,
+            "preferred": 1731542430,
+            "valid": 1731542460
+          }
+        ]
+      }
+    },
+    {
+      "name": "withdraw",
+      "doc": "an empty set: the provider withdrew its proofs",
+      "set": "home",
+      "body": "0a046c616e30030100",
+      "snapshot": {
+        "version": 10,
+        "interface": {
+          "name": "lan0",
+          "index": 3,
+          "instance": 1
+        },
+        "limited": 0,
+        "prefixes": []
+      }
+    },
+    {
+      "name": "withdraw_limited_count",
+      "doc": "an empty set withdrawn over the proof count limit (limited 1)",
+      "set": "home",
+      "body": "0a046c616e30030101",
+      "snapshot": {
+        "version": 10,
+        "interface": {
+          "name": "lan0",
+          "index": 3,
+          "instance": 1
+        },
+        "limited": 1,
+        "prefixes": []
+      }
+    },
+    {
+      "name": "withdraw_limited_bytes",
+      "doc": "an empty set withdrawn over the transport's size budget (limited 2)",
+      "set": "home",
+      "body": "0a046c616e30030102",
+      "snapshot": {
+        "version": 10,
+        "interface": {
+          "name": "lan0",
+          "index": 3,
+          "instance": 1
+        },
+        "limited": 2,
+        "prefixes": []
+      }
+    },
+    {
+      "name": "withdraw_limited_count_bytes",
+      "doc": "an empty set withdrawn over both limits (limited 3)",
+      "set": "home",
+      "body": "0a046c616e30030103",
+      "snapshot": {
+        "version": 10,
+        "interface": {
+          "name": "lan0",
+          "index": 3,
+          "instance": 1
+        },
+        "limited": 3,
+        "prefixes": []
+      }
+    },
+    {
+      "name": "reject_unknown_limit",
+      "doc": "an empty set whose limited flags carry an unknown bit (4)",
+      "set": "home",
+      "body": "0a046c616e30030104",
+      "field": "limited"
+    },
+    {
+      "name": "reject_unknown_limit_with_known",
+      "doc": "known limit bits next to an unknown one (7)",
+      "set": "home",
+      "body": "0a046c616e30030107",
+      "field": "limited"
+    },
+    {
+      "name": "reject_limited_with_proofs",
+      "doc": "a limited set that still carries a proof",
+      "set": "home",
+      "body": "09046c616e300301010c666431323a61623a3a2f3536202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f02726100081f3d",
+      "field": "limited"
+    }
+  ]
+}
